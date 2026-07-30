@@ -26,5 +26,20 @@ public class GlobalExceptionHandler {
                 .body(e.getMessage());
     }
 
+    // 존재하지 않는 회원을 조회하거나 권한을 변경하려 할 때 발생한 예외를 처리한다.
+    @ExceptionHandler(InvalidMemberIdException.class)
+    public ResponseEntity<String> handleInvalidMemberId(InvalidMemberIdException e) {
+        return ResponseEntity
+                .status(HttpStatus.NOT_FOUND)
+                .body(e.getMessage());
+    }
+
+    // JWT 관련 예외를 처리한다.
+    @ExceptionHandler(HandleJwtException.class)
+    public ResponseEntity<String> handleJwt(HandleJwtException e) {
+        return ResponseEntity
+                .status(HttpStatus.UNAUTHORIZED) // 보통 인증 문제면 401이기 때문에 UNAUTHORIZED사용
+                .body(e.getMessage());
+    }
 
 }

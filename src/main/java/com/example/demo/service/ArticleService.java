@@ -20,16 +20,16 @@ public class ArticleService {
     // ArticleRepository는 게시글 데이터를 DB에 저장하거나 조회할 때 사용한다.
     private final ArticleRepository articleRepository;
 
-    // MemberService는 token이나 userId를 이용해 회원을 찾을 때 사용한다.
+    // MemberService는 userId를 이용해 회원을 찾을 때 사용한다.
     private final MemberService memberService;
 
     // 게시글 생성 메서드
-    // token으로 작성자를 찾고, title과 content로 게시글을 만든다.
+    // 인증된 사용자 식별자(userId)로 작성자를 찾고, title과 content로 게시글을 만든다.
     @Transactional
-    public Article addArticle(String token, String title, String content) {
+    public Article addArticle(String userId, String title, String content) {
 
-        // 토큰에 들어있는 userId를 이용해 현재 로그인한 회원을 찾는다.
-        Member member = memberService.tokenToMember(token);
+        // Controller가 전달한 userId로 현재 로그인한 회원을 찾는다.
+        Member member = memberService.getByUserId(userId);
 
         // 제목, 내용, 작성자를 이용해 게시글 Entity를 만든다.
         Article article = new Article(title, content, member);
@@ -41,10 +41,10 @@ public class ArticleService {
     // 게시글 수정 메서드
     // 작성자 본인이 요청한 경우에만 제목과 내용을 수정한다.
     @Transactional
-    public Article updateArticle(Long articleId, String title, String content, String token) {
+    public Article updateArticle(Long articleId, String title, String content, String userId) {
 
-        // 토큰으로 요청한 회원을 찾는다.
-        Member member = memberService.tokenToMember(token);
+        // userId로 요청한 회원을 찾는다.
+        Member member = memberService.getByUserId(userId);
 
         // articleId로 수정할 게시글을 찾는다.
         Optional<Article> article = articleRepository.findById(articleId);
@@ -66,10 +66,10 @@ public class ArticleService {
     // 게시글 삭제 메서드
     // 게시글이 존재하는지, 요청한 사용자가 작성자인지 확인한 뒤 삭제한다.
     @Transactional
-    public String deleteArticle(Long articleId, String token) {
+    public String deleteArticle(Long articleId, String userId) {
 
-        // 토큰으로 요청한 회원을 찾는다.
-        Member member = memberService.tokenToMember(token);
+        // userId로 요청한 회원을 찾는다.
+        Member member = memberService.getByUserId(userId);
 
         // 삭제할 게시글을 id로 찾는다.
         Optional<Article> article = articleRepository.findById(articleId);

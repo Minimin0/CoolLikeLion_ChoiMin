@@ -3,14 +3,16 @@ package com.example.demo.controller;
 import com.example.demo.DTO.MemberDTO;
 import com.example.demo.domain.Member;
 import com.example.demo.service.MemberService;
-import com.example.demo.utils.JwtUtil;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -22,6 +24,10 @@ import java.util.stream.Collectors;
 //
 // 손님이 회원가입, 로그인, 회원조회, 수정, 삭제 요청을 보내면
 // Controller가 먼저 받고, 실제 처리는 Service에게 맡긴다.
+//
+// 인증이 필요한 API는 JwtAuthenticationFilter가 토큰을 먼저 검증하고
+// SecurityContext에 Authentication 객체를 저장해두기 때문에,
+// Controller는 @AuthenticationPrincipal로 인증된 사용자만 꺼내 쓰면 된다.
 @RestController
 @RequiredArgsConstructor // final 필드에 대한 생성자를 자동으로 생성해준다. 즉, 필요한 객체를 Spring이 넣어준다.
 @RequestMapping("/api") // 이 Controller의 모든 주소 앞에는 /api가 붙는다.
@@ -30,10 +36,6 @@ public class MemberController {
     // MemberService는 실제 회원 기능을 처리하는 주방장 역할이다.
     // Controller는 직접 회원가입이나 로그인을 처리하지 않고 Service에게 맡긴다.
     private final MemberService memberService;
-
-    // JwtUtil은 JWT 토큰을 검사하는 도구이다.
-    // 비유하면 로그인한 손님이 들고 온 입장권이 진짜인지 확인하는 역할이다.
-    private final JwtUtil jwtUtil;
 
     // 1. 회원가입 API
     // HTTP Method: POST
@@ -142,42 +144,27 @@ public class MemberController {
     //
     // 로그인한 사용자가 자신의 이름이나 비밀번호를 수정할 때 사용한다.
     //
-    // 이 API는 Authorization 헤더에 담긴 JWT 토큰을 보고
-    // "누가 수정 요청을 보냈는지" 확인한다.
+    // @AuthenticationPrincipal은 SecurityContext에 저장된 Authentication 객체에서
+    // principal(UserDetails)을 꺼내 파라미터로 바로 넣어주는 애노테이션이다.
+    // 토큰 검증은 JwtAuthenticationFilter가 이미 끝냈으므로
+    // Controller에서는 JWT를 다시 검사하지 않는다.
     @PutMapping("/members")
-    public MemberDTO.Response.Result<?> updateMember(
-            @RequestBody MemberDTO.Request.Update request,
-            @RequestHeader("Authorization") String token
+    public MemberDTO.Response.Result<MemberDTO.Response.Member> updateMember(
+            @AuthenticationPrincipal UserDetails userDetails,
+            @RequestBody MemberDTO.Request.Update request
     ) {
-        // @RequestBody는 수정할 username, password를 받는다.
-        // @RequestHeader("Authorization")는 요청 헤더에 담긴 토큰을 받는다.
-
-        // 먼저 토큰이 유효한지 검사한다.
-        // 비유하면 손님이 들고 온 입장권이 진짜인지 확인하는 과정이다.
-        if (!jwtUtil.validateJwt(token)) {
-
-            // 토큰이 잘못되었으면 수정하지 않고 에러 메시지를 반환한다.
-            return new MemberDTO.Response.Result<>("유효한 토큰이 아닙니다.");
-        }
-
-        // 토큰이 유효하다면,
-        // 토큰 안에 들어있는 userId를 이용해 현재 로그인한 회원을 찾고,
-        // 그 회원의 id를 꺼낸다.
-        //
-        // 즉, "이 토큰의 주인이 누구인지" 찾는 과정이다.
-        Long id = memberService.tokenToMember(token).getId();
+        // CustomUserDetailsService가 UserDetails를 만들 때
+        // username 자리에 회원의 userId를 넣어두었다.
+        // 그래서 getUsername()이 곧 현재 로그인한 사용자의 식별자이다.
+        String userId = userDetails.getUsername();
 
         // Service에게 회원 정보 수정을 맡긴다.
-        // Controller는 직접 수정하지 않고,
-        // Service가 기존 회원을 찾고 이름/비밀번호를 바꾼다.
-        memberService.update(
-                id,
+        // 이때 Service에는 JWT가 아니라 사용자 식별자(userId)를 전달한다.
+        Member findMember = memberService.update(
+                userId,
                 request.getUsername(),
                 request.getPassword()
         );
-
-        // 수정이 끝난 뒤, 수정된 회원 정보를 다시 조회한다.
-        Member findMember = memberService.findById(id);
 
         // 수정된 회원 정보를 Response DTO로 바꿔서 반환한다.
         // 이때도 비밀번호는 응답에 포함하지 않는다.
@@ -195,28 +182,52 @@ public class MemberController {
     // URL: /api/members
     //
     // 로그인한 사용자가 자신의 회원 정보를 삭제할 때 사용한다.
-    // 수정과 마찬가지로 토큰을 확인해서 누구인지 알아낸다.
+    // 수정과 마찬가지로 인증된 사용자 정보에서 userId를 꺼내 사용한다.
     @DeleteMapping("/members")
     public MemberDTO.Response.Result<String> deleteMember(
-            @RequestHeader("Authorization") String token
+            @AuthenticationPrincipal UserDetails userDetails
     ) {
-        // Authorization 헤더에 담긴 JWT 토큰을 받는다.
-        // 이 토큰을 통해 삭제 요청을 보낸 사람이 누구인지 확인한다.
-
-        // 토큰이 유효하지 않으면 삭제를 진행하지 않는다.
-        if (!jwtUtil.validateJwt(token)) {
-            return new MemberDTO.Response.Result<>("유효한 토큰이 아닙니다.");
-        }
-
-        // 토큰이 유효하면,
-        // 토큰의 주인인 회원을 찾고 그 회원의 id를 가져온다.
-        Long id = memberService.tokenToMember(token).getId();
-
-        // Service에게 회원 삭제를 맡긴다.
-        // 실제 삭제는 Service → Repository 순서로 진행된다.
-        memberService.delete(id);
+        // 삭제 대상은 항상 요청을 보낸 본인이다.
+        memberService.delete(userDetails.getUsername());
 
         // 삭제가 끝났다는 메시지를 반환한다.
         return new MemberDTO.Response.Result<>("회원삭제 완료");
+    }
+
+    // 6. 회원 권한 변경 API (Role Update)
+    // HTTP Method: PATCH
+    // URL: /api/members/{memberId}/role
+    //
+    // 특정 회원의 권한을 MEMBER에서 ADMIN으로 변경한다.
+    // SecurityConfig에서 ADMIN 권한을 가진 사용자만 호출할 수 있도록 제한했다.
+    //
+    // 요청 예)
+    // PATCH /api/members/2/role
+    // { "roleType": "ADMIN" }
+    //
+    // 요청 흐름:
+    // 관리자 → Controller → Service → Repository → DB
+    @PatchMapping("/members/{memberId}/role")
+    public MemberDTO.Response.Result<MemberDTO.Response.MemberRole> updateRole(
+            @AuthenticationPrincipal UserDetails userDetails,
+            @PathVariable Long memberId,
+            @RequestBody MemberDTO.Request.UpdateRole request
+    ) {
+        // 권한을 변경한 관리자가 누구인지도 응답에 담아 결과를 확인할 수 있게 한다.
+        String changedBy = userDetails.getUsername();
+
+        // Service에게 권한 변경을 맡긴다.
+        // RoleType은 Enum이므로 요청 본문의 문자열이 Enum 값과 정확히 일치해야 한다.
+        Member member = memberService.updateRole(memberId, request.getRoleType());
+
+        // 변경된 권한을 응답에 담아 결과를 바로 확인할 수 있게 한다.
+        return new MemberDTO.Response.Result<>(
+                new MemberDTO.Response.MemberRole(
+                        member.getId(),
+                        member.getUserId(),
+                        member.getRoleType(),
+                        changedBy
+                )
+        );
     }
 }

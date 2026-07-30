@@ -1,5 +1,6 @@
 package com.example.demo.domain;
 
+import com.example.demo.enums.RoleType;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -48,4 +49,6 @@ public class Member {
         // 생성자로 들어온 username 값을 회원 정보 카드의 username 칸에 넣는다.
         this.username = username;
     }
+    @Enumerated(EnumType.STRING)
+    private RoleType roleType = RoleType.MEMBER;
 }

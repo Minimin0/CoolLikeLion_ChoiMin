@@ -1,8 +1,10 @@
 package com.example.demo.service;
 
 import com.example.demo.domain.Member;
+import com.example.demo.enums.RoleType;
+import com.example.demo.exception.InvalidMemberIdException;
 import com.example.demo.repository.MemberRepository;
-import com.example.demo.utils.JwtUtil;
+import com.example.demo.security.JwtUtility;
 import lombok.RequiredArgsConstructor;
 import org.mindrot.jbcrypt.BCrypt;
 import org.springframework.stereotype.Service;
@@ -28,11 +30,11 @@ public class MemberService {
     // Repository에게 "회원 저장해줘", "회원 찾아줘"라고 부탁한다.
     private final MemberRepository memberRepository;
 
-    // JwtUtil은 로그인 성공 후 토큰을 만들거나,
-    // 토큰 안에 들어있는 회원 정보를 꺼내는 도구이다.
+    // JwtUtil은 로그인에 성공한 회원에게 발급할 토큰을 만드는 도구이다.
     //
-    // 비유하면 로그인한 손님에게 주는 입장권을 만들고 확인하는 역할이다.
-    private final JwtUtil jwtUtil;
+    // 토큰 검증은 JwtAuthenticationFilter가 담당하므로
+    // Service에서는 토큰을 만들 때만 사용한다.
+    private final JwtUtility jwtUtil;
 
     // 회원가입 메서드
     // 사용자가 회원가입 정보를 보내면 Member 객체를 받아서 저장한다.
@@ -63,24 +65,19 @@ public class MemberService {
         return member.getId();
     }
 
-    // 토큰을 Member 객체로 변환하는 메서드
-    // 로그인한 사용자의 토큰을 보고 "이 토큰은 어떤 회원의 것인지" 찾는다.
+    // 인증된 사용자 식별자(userId)로 회원을 찾는 메서드
+    // JwtAuthenticationFilter가 이미 토큰을 검증했으므로
+    // Service는 토큰이 아니라 userId만 받아서 회원을 조회한다.
     //
-    // 비유하면 입장권에 적힌 아이디를 보고
-    // 그 손님이 누구인지 회원 정보 카드에서 찾는 것이다.
-    public Member tokenToMember(String token) {
+    // 회원을 찾지 못하면 예외를 던져 Controller에서 별도 분기를 하지 않게 한다.
+    public Member getByUserId(String userId) {
+        Member member = memberRepository.findByUserId(userId);
 
-        // jwtUtil.getClaimsFromJwt(token)
-        // → 토큰 안에 들어있는 정보를 꺼낸다.
-        //
-        // .getSubject()
-        // → 토큰의 주인인 userId를 꺼낸다.
-        //
-        // memberRepository.findByUserId(...)
-        // → 그 userId를 가진 회원을 저장소에서 찾는다.
-        return memberRepository.findByUserId(
-                jwtUtil.getClaimsFromJwt(token).getSubject()
-        );
+        if (member == null) {
+            throw new InvalidMemberIdException("존재하지 않는 회원입니다.");
+        }
+
+        return member;
     }
 
     // 회원 전체 조회 메서드
@@ -101,20 +98,20 @@ public class MemberService {
     }
 
     // 회원 정보 수정 메서드
-    // 회원 id를 기준으로 기존 회원을 찾고,
-    // 이름과 비밀번호를 새 값으로 바꾼다.
+    // 인증된 사용자 식별자(userId)로 회원을 찾고
+    // 이름과 비밀번호를 새 값으로 바꾼 뒤 수정된 회원을 반환한다.
     //
     // 흐름:
-    // 1. id로 기존 회원을 찾는다.
+    // 1. userId로 기존 회원을 찾는다.
     // 2. 이름을 새 이름으로 바꾼다.
     // 3. 새 비밀번호가 있으면 암호화해서 바꾼다.
     // 4. 수정된 회원 정보를 다시 저장한다.
     @Transactional
-    public void update(Long id, String newName, String newPassword) {
+    public Member update(String userId, String newName, String newPassword) {
 
-        // 먼저 수정할 회원을 id로 찾는다.
-        // 예: 2번 회원 정보를 수정하려면 2번 회원 카드를 먼저 꺼내야 한다.
-        Member member = memberRepository.findById(id);
+        // 수정할 회원을 userId로 찾는다.
+        // 다른 사람의 정보를 수정할 수 없도록, 수정 대상은 항상 요청한 본인이다.
+        Member member = getByUserId(userId);
 
         // 회원 이름을 새 이름으로 바꾼다.
         member.setUsername(newName);
@@ -133,16 +130,40 @@ public class MemberService {
         // 수정된 회원 정보를 다시 저장한다.
         // Repository의 save는 id가 이미 있으면 기존 회원 정보를 덮어쓴다.
         memberRepository.save(member);
+
+        // 수정 결과를 Controller가 바로 응답에 쓸 수 있도록 회원을 돌려준다.
+        return member;
     }
 
     // 회원 삭제 메서드
-    // id를 기준으로 회원을 삭제한다.
-    //
-    // 비유하면 회원 번호표를 보고
-    // 해당 회원 정보 카드를 창고에서 빼는 것이다.
+    // 인증된 사용자 식별자(userId)로 회원을 찾아 삭제한다.
     @Transactional
-    public void delete(Long id) {
-        memberRepository.remove(id);
+    public void delete(String userId) {
+        Member member = getByUserId(userId);
+        memberRepository.remove(member.getId());
+    }
+
+    // 회원 권한 변경 메서드 (Role Update)
+    // 관리자가 특정 회원의 권한을 MEMBER에서 ADMIN으로 바꿀 때 사용한다.
+    //
+    // 흐름:
+    // Controller → Service → Repository → DB
+    @Transactional
+    public Member updateRole(Long memberId, RoleType roleType) {
+
+        // Repository에게 권한 변경을 맡기고 변경된 회원을 받는다.
+        Member member = memberRepository.updateRole(memberId, roleType);
+
+        // 해당 id의 회원이 없으면 변경할 대상이 없으므로 예외를 던진다.
+        if (member == null) {
+            throw new InvalidMemberIdException("존재하지 않는 회원입니다. memberId: " + memberId);
+        }
+
+        // 권한이 변경된 회원을 반환해 결과를 확인할 수 있게 한다.
+        //
+        // 인가 판단에 쓰이는 권한은 요청마다 CustomUserDetailsService가 DB에서 다시 읽어오므로
+        // 변경 즉시 적용된다. 다만 이미 발급된 JWT의 role claim은 옛 값 그대로 남아 있다.
+        return member;
     }
 
     // 로그인 메서드
@@ -171,7 +192,8 @@ public class MemberService {
 
             // 로그인에 성공하면 JWT 토큰을 만든다.
             // 이 토큰은 "이 사용자는 로그인한 사람입니다"라는 입장권 같은 역할을 한다.
-            String token = jwtUtil.generateJwt(member.getUserId(), member.getUsername());
+            // 토큰의 주체(userId)와 이름, 권한(RoleType)을 Payload에 담는다.
+            String token = jwtUtil.generateJwt(member.getUserId(), member.getUsername(), member.getRoleType());
 
             // 만들어진 토큰을 반환한다.
             return token;

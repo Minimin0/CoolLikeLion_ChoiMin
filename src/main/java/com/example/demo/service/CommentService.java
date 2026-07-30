@@ -22,19 +22,19 @@ public class CommentService {
     // CommentRepository는 댓글 데이터를 DB에 저장하거나 조회할 때 사용한다.
     private final CommentRepository commentRepository;
 
-    // MemberService는 token을 이용해 현재 로그인한 회원을 찾을 때 사용한다.
+    // MemberService는 userId로 현재 로그인한 회원을 찾을 때 사용한다.
     private final MemberService memberService;
 
     // ArticleService는 댓글이 달릴 게시글을 찾을 때 사용한다.
     private final ArticleService articleService;
 
     // 댓글 생성 메서드
-    // token으로 작성자를 찾고, articleId로 게시글을 찾은 뒤 댓글을 저장한다.
+    // 인증된 사용자 식별자(userId)로 작성자를 찾고, articleId로 게시글을 찾은 뒤 댓글을 저장한다.
     @Transactional
-    public Comment saveComment(String token, Long articleId, String content) {
+    public Comment saveComment(String userId, Long articleId, String content) {
 
-        // 토큰에 들어있는 userId를 이용해 댓글 작성자를 찾는다.
-        Member member = memberService.tokenToMember(token);
+        // Controller가 전달한 userId로 댓글 작성자를 찾는다.
+        Member member = memberService.getByUserId(userId);
 
         // 댓글은 반드시 게시글에 달려야 하므로 articleId로 게시글을 찾는다.
         Article article = articleService.findById((articleId));
@@ -57,20 +57,15 @@ public class CommentService {
     // 댓글 수정 메서드
     // commentId로 댓글을 찾고, 요청한 사용자가 작성자인지 확인한 뒤 내용을 수정한다.
     @Transactional
-    public Comment updateComment(Long commentId, String token, String content){
+    public Comment updateComment(Long commentId, String userId, String content){
 
         // Optional에서 댓글을 꺼낸다.
         // 댓글이 없으면 null을 반환하지 않고 예외를 발생시킨다.
         Comment comment = commentRepository.findById(commentId)
                 .orElseThrow(() -> new InvalidCommentIdException("존재하지 않는 댓글입니다."));
 
-        // token을 이용해 요청한 회원을 찾는다.
-        Member member = memberService.tokenToMember(token);
-
-        // token은 있어도 해당 회원을 찾지 못하면 인증되지 않은 사용자로 처리한다.
-        if(member == null) {
-            throw new InvalidCommentIdException("인증되지 않은 사용자입니다.");
-        }
+        // userId로 요청한 회원을 찾는다.
+        Member member = memberService.getByUserId(userId);
 
         // 댓글 작성자와 요청한 회원이 다르면 수정 권한이 없다.
         if(!comment.getWriter().getId().equals(member.getId())){
@@ -104,20 +99,15 @@ public class CommentService {
     // 댓글 삭제 메서드
     // 댓글이 존재하는지, 요청한 사용자가 작성자인지 확인한 뒤 삭제한다.
     @Transactional
-    public void deleteComment(Long commentId, String token){
+    public void deleteComment(Long commentId, String userId){
 
         // commentId로 댓글을 찾는다.
-        // 과제 조건에 따라 Optional.isEmpty() + return 대신 orElseThrow()를 사용한다.
+        // 댓글이 없으면 Optional에서 바로 예외를 던진다.
         Comment comment = commentRepository.findById(commentId)
                 .orElseThrow(() -> new InvalidCommentIdException("존재하지 않는 댓글입니다."));
 
-        // token을 이용해 요청한 회원을 찾는다.
-        Member member = memberService.tokenToMember(token);
-
-        // 회원을 찾지 못하면 인증되지 않은 사용자로 보고 예외를 발생시킨다.
-        if (member == null) {
-            throw new InvalidCommentIdException("인증되지 않은 사용자입니다.");
-        }
+        // userId로 요청한 회원을 찾는다.
+        Member member = memberService.getByUserId(userId);
 
         // 댓글 작성자와 요청한 회원이 다르면 삭제 권한이 없다.
         if(!comment.getWriter().getId().equals(member.getId())) {

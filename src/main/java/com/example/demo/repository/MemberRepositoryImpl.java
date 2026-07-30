@@ -1,10 +1,11 @@
 package com.example.demo.repository;
 
 import com.example.demo.domain.Member;
+import com.example.demo.enums.RoleType;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Repository;
-import tools.jackson.core.type.TypeReference;
-import tools.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -226,5 +227,27 @@ public class MemberRepositoryImpl implements MemberRepository {
 
                 // 조건에 맞는 회원이 없으면 null을 반환한다.
                 .orElse(null);
+    }
+
+    // 회원의 권한을 변경하는 메서드
+    // 예: MEMBER였던 회원을 ADMIN으로 승격시킨다.
+    @Override
+    public Member updateRole(Long id, RoleType roleType) {
+
+        // 권한을 바꿀 회원을 먼저 찾는다.
+        Member member = store.get(id);
+
+        // 회원이 없으면 바꿀 대상도 없으므로 null을 반환한다.
+        if (member == null) {
+            return null;
+        }
+
+        // 회원 정보 카드의 권한 칸을 새 값으로 바꾼다.
+        member.setRoleType(roleType);
+
+        // 변경된 내용을 파일에도 반영한다.
+        saveDataToFile();
+
+        return member;
     }
 }
